@@ -1261,11 +1261,13 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     ns.tab = S.tab;
     S = fixPanels(ns);
   }
-  var DL = null;   // claude.ai "downloads" capability, when this page runs there
+  var DL = null, DLP = null;   // claude.ai "downloads" capability, when this page runs there
   try {
-    if (window.claude && typeof window.claude.use === "function")
-      window.claude.use("downloads").then(function (x) { DL = x; }, function () {});
-  } catch (e) { /* offline copy: plain browser download */ }
+    if (window.claude && typeof window.claude.use === "function") {
+      DLP = window.claude.use("downloads");
+      DLP.then(function (x) { DL = x; }, function () { DLP = null; });
+    }
+  } catch (e) { DLP = null; /* offline copy: plain browser download */ }
   function projMsg(m, bad) {
     UI.projMsg = m;
     var el = document.getElementById("proj-msg");
@@ -1279,11 +1281,15 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
       setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
       projMsg(t("proj_saved"));
     }
-    if (DL) DL.save({ filename: name, data: json }).then(function () { projMsg(t("proj_saved")); }, function (err) {
-      if (err && err.code === "declined") return;
-      if (err && (err.code === "unavailable" || err.code === "host_unavailable")) { projMsg(t("proj_unavailable"), true); return; }
-      projMsg(t("error") + ": " + (err && err.message || err), true);
-    });
+    function viaPlatform(d) {
+      d.save({ filename: name, data: json }).then(function () { projMsg(t("proj_saved")); }, function (err) {
+        if (err && err.code === "declined") return;
+        if (err && (err.code === "unavailable" || err.code === "host_unavailable")) { projMsg(t("proj_unavailable"), true); return; }
+        projMsg(t("error") + ": " + (err && err.message || err), true);
+      });
+    }
+    if (DL) viaPlatform(DL);
+    else if (DLP) DLP.then(function (d) { if (d) viaPlatform(d); else plain(); }, plain);
     else plain();
   }
   function pickProjectFile() {
