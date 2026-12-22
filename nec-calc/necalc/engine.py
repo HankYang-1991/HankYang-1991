@@ -306,6 +306,16 @@ def _check_size(size, sets, i_design, i_load, ocpd, w, f_temp, f_ccc,
     }
 
 
+def check_system(w, res):
+    """Warn when the voltage does not fit the system, e.g. 120 V or 277 V
+    entered for a three-phase circuit (three-phase uses line-to-line)."""
+    phases = WIRING[w.wiring][0]
+    v = w.voltage
+    if (phases == 3 and (v < 190 or 265 <= v <= 290)) or \
+            (w.wiring == "1ph3w" and not 190 <= v <= 250):
+        res.warn("w_volt_system", volts=v, wiring=w.wiring)
+
+
 def size_conductors(i_design, i_load, ocpd, w: WiringInput,
                     skip_protection=False, res: Optional[Result] = None):
     """Select conductor size, parallel sets, EGC, neutral, conduit, VD.
@@ -315,10 +325,11 @@ def size_conductors(i_design, i_load, ocpd, w: WiringInput,
     ocpd:     overcurrent device rating protecting the conductors
     skip_protection: True for motor circuits (430.52 / 240.4(G))
     """
+    res = res or Result("conductors")
+    check_system(w, res)
     if w.method == "busway":
         return size_busway(i_design, i_load, ocpd, w, res)
     ed = w.edition
-    res = res or Result("conductors")
     phases, n_ungrounded, has_neutral = _ungrounded_and_neutral(w)
     ins_temp = T.INSULATION_TEMP[w.insulation]
     if w.term_temp > ins_temp:

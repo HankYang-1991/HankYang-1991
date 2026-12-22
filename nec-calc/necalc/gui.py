@@ -73,6 +73,9 @@ DEFAULTS = {
     "hm.e.name": "VFD-1", "hm.e.qty": "1", "hm.e.hp": "50",
     "hm.e.drive_type": "6p_ac3", "hm.e.load_pct": "100", "hm.e.input_a": "0",
     "hm.e.thd_pct": "0",
+    # system links (single source of truth between tabs)
+    "link.mv_src": False, "link.xf_src": False, "link.sc_xf": False,
+    "link.hm_bus": "", "link.br_bus": "", "link.lc_bus": "",
 }
 
 WIRING_DEFAULTS = {
@@ -139,6 +142,10 @@ VAR_TABS = (("br.", ("br",)), ("mo.", ("mo",)), ("xf.", ("xf",)),
             ("lc.l.", ()), ("lc.", ("lc",)), ("sc.e.", ()), ("sc.", ("sc",)),
             ("hm.e.", ()), ("hm.", ("hm",)))
 TAB_KEYS = ("br", "mo", "xf", "mv", "tr", "lc", "sc", "hm")  # notebook order
+# bus links: link var -> [(target var, field of the short-circuit bus)]
+BUS_LINKS = {"link.hm_bus": (("hm.isc", "isc_ka"), ("hm.v", "volts")),
+             "link.br_bus": (("br.w.fault", "total_ka"),),
+             "link.lc_bus": (("lc.w.fault", "total_ka"),)}
 TAB_TITLES = {"br": "tab_branch", "mo": "tab_motor", "xf": "tab_xfmr",
               "mv": "tab_mv", "tr": "tab_tray", "lc": "tab_load",
               "sc": "tab_sc", "hm": "tab_harm"}
@@ -178,6 +185,29 @@ def _f(s, field="value"):
         raise E.CalcError("err_input", field=field)
 
 
+M_TO_FT = 3.28084
+LENGTH_VARS = {"br.w.len", "mo.w.len", "xf.w.len", "lc.w.len", "xf.pri_len",
+               "sc.e.length_ft", "lc.flen"}
+_LEN_RE = re.compile(r"^(.*?)\s*(m|ft|')$", re.I)
+
+
+def _len_value(s):
+    """Length in feet: '100' or '100ft' -> 100, '30m' -> 98.4."""
+    t = str(s).strip()
+    m = _LEN_RE.match(t)
+    if m and m.group(1):
+        x = _num_value(m.group(1))
+        return x * M_TO_FT if m.group(2).lower() == "m" else x
+    return _num_value(t)
+
+
+def _flen(s, field="length"):
+    try:
+        return _len_value(s)
+    except ValueError:
+        raise E.CalcError("err_input", field=field)
+
+
 def _var_tabs(name):
     for prefix, tabs in VAR_TABS:
         if name.startswith(prefix):
@@ -203,6 +233,49 @@ def _config_dir():
     base = os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") \
         or os.path.join(os.path.expanduser("~"), ".config")
     return os.path.join(base, "NEC-Calculator")
+
+
+class ScrollFrame(ttk.Frame):
+    """Vertically scrollable area: put children in ``.body``.  The scroll
+    bar appears only when the content is taller than the area."""
+
+    def __init__(self, master, background=None):
+        super().__init__(master)
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0,
+                                background=background)
+        self.vsb = ttk.Scrollbar(self, orient="vertical",
+                                 command=self.canvas.yview)
+        self.body = ttk.Frame(self.canvas, padding=6)
+        self._win = self.canvas.create_window(0, 0, window=self.body,
+                                              anchor="nw")
+        self.canvas.configure(yscrollcommand=self.vsb.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.body.bind("<Configure>", self._on_body)
+        self.canvas.bind("<Configure>", self._on_canvas)
+
+    def _on_body(self, _e=None):
+        self.canvas.configure(scrollregion=(
+            0, 0, self.body.winfo_reqwidth(), self.body.winfo_reqheight()))
+        self._update_bar()
+
+    def _on_canvas(self, e):
+        self.canvas.itemconfigure(self._win, width=e.width)
+        self._update_bar()
+
+    def overflows(self):
+        return self.body.winfo_reqheight() > self.canvas.winfo_height() + 1
+
+    def _update_bar(self):
+        need = self.overflows()
+        if need and not self.vsb.winfo_ismapped():
+            self.vsb.pack(side="right", fill="y", before=self.canvas)
+        elif not need and self.vsb.winfo_ismapped():
+            self.vsb.pack_forget()
+            self.canvas.yview_moveto(0)
+
+    def scroll(self, units):
+        if self.overflows():
+            self.canvas.yview_scroll(units, "units")
 
 
 class OptCombo(ttk.Combobox):
@@ -266,12 +339,13 @@ class App:
         self._setup_style()
         self.build()
         self._bind_keys()
+        root.bind("<Destroy>", self._on_destroy, add="+")
         restored = session and self.restore_session()
         if not restored:
             self.recalc_all()
         if session:
             root.protocol("WM_DELETE_WINDOW", self.on_close)
-            root.after(AUTOSAVE_MS, self._autosave_tick)
+            self._autosave_id = root.after(AUTOSAVE_MS, self._autosave_tick)
 
     # ------------------------------------------------------------------
     @property
@@ -317,6 +391,7 @@ class App:
             self._suspend -= 1
         for name in self._entries:
             self._validate(name)
+        self._link_widgets()
         self._title()
 
     def _build(self):
@@ -325,6 +400,8 @@ class App:
         self.texts = {}
         self.heads = {}
         self._entries = {}
+        self._widgets = {}
+        self._bus_combos = []
 
         bar = ttk.Frame(self.root, padding=(8, 6))
         bar.pack(fill="x")
@@ -359,12 +436,40 @@ class App:
                 ("tab_tray", self.tab_tray), ("tab_load", self.tab_load),
                 ("tab_sc", self.tab_sc), ("tab_harm", self.tab_harm),
                 ("tab_ref", self.tab_ref)]
+        self._panes = []
+        bg = ttk.Style(self.root).lookup("TFrame", "background") or None
         for key, fn in tabs:
-            f = ttk.Frame(self.nb, padding=6)
-            self.nb.add(f, text=self.t(key))
-            fn(f)
+            if key == "tab_ref":
+                f = ttk.Frame(self.nb, padding=6)
+                self.nb.add(f, text=self.t(key))
+                fn(f)
+                self._panes.append(None)
+                continue
+            # inputs scroll on small screens; the results always stay in
+            # view below them, and the divider can be dragged
+            pw = ttk.PanedWindow(self.nb, orient="vertical")
+            sf = ScrollFrame(pw, background=bg)
+            res = ttk.Frame(pw, padding=(6, 0, 6, 4))
+            pw.add(sf, weight=1)
+            pw.add(res, weight=1)
+            self.nb.add(pw, text=self.t(key))
+            self._res_parent = res
+            try:
+                fn(sf.body)
+            finally:
+                self._res_parent = None
+            pw.manual = False
+            pw.bind("<ButtonRelease-1>", lambda _e, pw=pw: setattr(
+                pw, "manual", True))
+            # refit when the pane is shown or resized, or the inputs change
+            # height (e.g. cable <-> busway fields)
+            for w, ev in ((pw, "<Configure>"), (pw, "<Map>"),
+                          (sf.body, "<Configure>")):
+                w.bind(ev, lambda _e: self._fit_later(), add="+")
+            self._panes.append((pw, sf))
         self.nb.select(min(self.current_tab, len(tabs) - 1))
         self.nb.bind("<<NotebookTabChanged>>", self._tab_changed)
+        self._fit_later()
         for key in list(self.results):
             self.render(key)
         for key in list(self.results):
@@ -377,7 +482,81 @@ class App:
         try:
             self.current_tab = self.nb.index(self.nb.select())
         except tk.TclError:
+            return
+        self._fit_later()
+
+    RESULTS_MIN_PX = 230
+
+    def _fit_later(self):
+        old = getattr(self, "_fit_id", None)
+        if old:
+            try:
+                self.root.after_cancel(old)
+            except tk.TclError:
+                pass
+        self._fit_id = self.root.after_idle(self._fit_now)
+
+    def _fit_now(self):
+        self._fit_id = None
+        self._fit_pane(self.current_tab)
+
+    def _on_destroy(self, e):
+        """Cancel pending callbacks when the window goes away."""
+        if e.widget is not self.root:
+            return
+        for attr in ("_fit_id", "_after_id", "_autosave_id"):
+            aid = getattr(self, attr, None)
+            if aid:
+                try:
+                    self.root.after_cancel(aid)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+
+    def _fit_pane(self, i):
+        """Give the inputs their natural height, but never push the
+        results below RESULTS_MIN_PX (the inputs scroll instead)."""
+        panes = getattr(self, "_panes", [])
+        if i >= len(panes) or panes[i] is None:
+            return
+        pw, sf = panes[i]
+        try:
+            if pw.manual or not pw.winfo_ismapped():
+                return
+            total = pw.winfo_height()
+            if total < 100:
+                return
+            need = sf.body.winfo_reqheight() + 2
+            pos = max(min(need, total - self.RESULTS_MIN_PX),
+                      min(160, total // 2))
+            if abs(pw.sashpos(0) - pos) > 1:
+                pw.sashpos(0, pos)
+        except tk.TclError:
             pass
+
+    def _wheel(self, e):
+        """Mouse wheel scrolls the input area under the pointer; it never
+        changes a drop-down's value."""
+        w = e.widget
+        if not isinstance(w, tk.Misc):
+            return None
+        cls = w.winfo_class()
+        if cls in ("Text", "Treeview", "Listbox"):
+            return None
+        if e.num == 4:
+            units = -1
+        elif e.num == 5:
+            units = 1
+        else:
+            d = e.delta or 0
+            units = -int(d / 120) if abs(d) >= 120 else (-1 if d > 0 else 1)
+        path = str(w)
+        for pane in getattr(self, "_panes", []):
+            if pane and (path.startswith(str(pane[1].body)) or
+                         path == str(pane[1].canvas)):
+                pane[1].scroll(units)
+                break
+        return "break" if cls == "TCombobox" else None
 
     def on_lang(self):
         self.build()
@@ -394,11 +573,111 @@ class App:
             self._validate(name)
         if self._suspend:
             return
+        if name.startswith("link."):
+            self._set_modified(True)
+            self.apply_links()
+            return
         tabs = _var_tabs(name)
         if tabs or name == "edition":
             self._set_modified(True)
         if tabs:
             self.schedule(*tabs)
+
+    # ---- system links -------------------------------------------------
+    def _sc_buses(self):
+        item = self.results.get("sc")
+        if not item or callable(item[1]) or "sc" in self.stale:
+            return {}
+        return {b["name"]: b for b in item[1].summary.get("buses", [])}
+
+    def _linked_vars(self):
+        """Inputs currently driven by another tab (shown read-only)."""
+        g = lambda k: self.v[k].get()
+        out = set()
+        if g("link.mv_src"):
+            out.add("mv.kv")
+            try:
+                if _num_value(g("sc.fault") or 0) > 0:
+                    out.add("mv.fault")
+            except ValueError:
+                pass
+        if g("link.xf_src"):
+            out.update(("xf.pri_v", "xf.pri_fault"))
+        names = {x.name for x in self.sc_segs}
+        for link, targets in BUS_LINKS.items():
+            if g(link) and g(link) in names:
+                out.update(t for t, _ in targets)
+        return out
+
+    def _link_widgets(self):
+        none = self.t("link_none")
+        for cb, name in getattr(self, "_bus_combos", []):
+            try:
+                cb.set(self.v[name].get() or none)
+            except tk.TclError:
+                pass
+        linked = self._linked_vars()
+        for name, widgets in getattr(self, "_widgets", {}).items():
+            for w in widgets:
+                try:
+                    w.configure(state="disabled" if name in linked
+                                else "normal")
+                except tk.TclError:
+                    pass
+
+    def apply_links(self):
+        """Copy linked values from their source tab; a changed value then
+        recalculates its own tab, so one change updates the whole chain."""
+        g = lambda k: self.v[k].get()
+        sets = {}
+        if g("link.mv_src") or g("link.xf_src"):
+            try:
+                kv = _num_value(g("sc.kv"))
+                fault = _num_value(g("sc.fault") or 0)
+            except ValueError:
+                kv = None
+            if kv is not None:
+                if g("link.mv_src"):
+                    sets["mv.kv"] = f"{kv:g}"
+                    if fault > 0:
+                        sets["mv.fault"] = f"{fault:g}"
+                if g("link.xf_src"):
+                    sets["xf.pri_v"] = f"{kv * 1000:g}"
+                    sets["xf.pri_fault"] = f"{fault:g}"
+        buses = self._sc_buses()
+        for link, targets in BUS_LINKS.items():
+            bus = buses.get(g(link))
+            if bus:
+                for var, field in targets:
+                    sets[var] = f"{round(bus[field], 2):g}"
+        for k, v in sets.items():
+            if self.v[k].get() != v:
+                self.v[k].set(v)
+        if g("link.sc_xf"):
+            self._link_sc_xfmr()
+        self._link_widgets()
+
+    def _link_sc_xfmr(self):
+        """First transformer of the short-circuit path = Transformer tab."""
+        g = lambda k: self.v["xf." + k].get()
+        try:
+            kva, z = _num_value(g("kva")), _num_value(g("z"))
+            sec_v = _num_value(g("sec_v"))
+        except ValueError:
+            return
+        seg = next((x for x in self.sc_segs if x.kind == "xfmr"), None)
+        if seg is None:
+            seg = SC.SCSegment("XFMR", "xfmr", kva=kva, z_pct=z, sec_v=sec_v)
+            self.sc_segs.insert(0, seg)
+        elif (seg.kva, seg.z_pct, seg.sec_v) == (kva, z, sec_v):
+            return
+        seg.kva, seg.z_pct, seg.sec_v = kva, z, sec_v
+        if "sc" in self._lst_tv:
+            try:
+                self._lst_refresh("sc")
+            except tk.TclError:
+                pass
+        self.schedule("sc")
 
     def schedule(self, *keys):
         """Recalculate these tabs shortly (changes are coalesced)."""
@@ -427,6 +706,8 @@ class App:
         keys, self._pending = self._pending, set()
         if "tr_form" in keys and self._tr_mode == "capacity":
             keys.add("tr")
+        if "xf" in keys and self.v["link.sc_xf"].get():
+            keys.add("sc")
         fns = self._recalcs()
         self._auto = True
         try:
@@ -435,6 +716,7 @@ class App:
                     fns[key]()
         finally:
             self._auto = False
+        self.apply_links()
 
     def recalc_all(self):
         self._pending.update(TAB_KEYS)
@@ -481,6 +763,9 @@ class App:
         self.root.bind_all(f"<{mod}-S>", lambda _e: (
             self.save_project(save_as=True), "break")[1])
         self.root.bind_all("<F5>", lambda _e: self.recalc_current())
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind_all(seq, self._wheel)
+            self.root.bind_class("TCombobox", seq, self._wheel)
 
     def _confirm_discard(self):
         """True when it is fine to replace the current project."""
@@ -564,7 +849,7 @@ class App:
     def _autosave_tick(self):
         if self.modified:
             self.save_session()
-        self.root.after(AUTOSAVE_MS, self._autosave_tick)
+        self._autosave_id = self.root.after(AUTOSAVE_MS, self._autosave_tick)
 
     def on_close(self):
         self.save_session()
@@ -601,8 +886,34 @@ class App:
         return make
 
     def _register(self, name, widget, style):
+        self._widgets.setdefault(name, []).append(widget)
         if _numeric_var(name):
             self._entries.setdefault(name, []).append((widget, style))
+
+    def bus_combo(self, name, width=14):
+        """Drop-down of the short-circuit tab's buses; first item = not
+        linked.  Stores the bus name ("" = not linked) in var ``name``."""
+        def make(p):
+            none = self.t("link_none")
+            cb = ttk.Combobox(p, state="readonly", width=width)
+
+            def names():
+                return [x.name for x in self.sc_segs]
+
+            def fill():
+                cb.configure(values=[none] + names())
+            fill()
+            cur = self.v[name].get()
+            cb.set(cur if cur else none)
+            cb.configure(postcommand=fill)
+
+            def pick(_e=None):
+                i = cb.current()
+                self.v[name].set("" if i <= 0 else names()[i - 1])
+            cb.bind("<<ComboboxSelected>>", pick)
+            self._bus_combos.append((cb, name))
+            return cb
+        return make
 
     def _validate(self, name):
         """Red field background while the text is not a number."""
@@ -610,7 +921,7 @@ class App:
         bad = False
         if raw:
             try:
-                _num_value(raw)
+                (_len_value if name in LENGTH_VARS else _num_value)(raw)
             except ValueError:
                 bad = True
         for w, style in self._entries.get(name, ()):
@@ -632,10 +943,15 @@ class App:
         return g
 
     def results_area(self, parent, key, row=1, colspan=3):
-        frm = ttk.LabelFrame(parent, text=self.t("results"), padding=4)
-        frm.grid(row=row, column=0, columnspan=colspan, sticky="nsew",
-                 padx=4, pady=4)
-        parent.rowconfigure(row, weight=1)
+        host = getattr(self, "_res_parent", None)
+        if host is not None:          # results pane of a tab
+            frm = ttk.LabelFrame(host, text=self.t("results"), padding=4)
+            frm.pack(fill="both", expand=True)
+        else:
+            frm = ttk.LabelFrame(parent, text=self.t("results"), padding=4)
+            frm.grid(row=row, column=0, columnspan=colspan, sticky="nsew",
+                     padx=4, pady=4)
+            parent.rowconfigure(row, weight=1)
         for c in range(colspan):
             parent.columnconfigure(c, weight=1)
         if key != "ref":
@@ -655,7 +971,7 @@ class App:
             self.heads[key] = (head, state)
         body = ttk.Frame(frm)
         body.pack(fill="both", expand=True)
-        txt = tk.Text(body, wrap="word", font=self.mono, height=14,
+        txt = tk.Text(body, wrap="word", font=self.mono, height=8,
                       background="#fbfcfd", relief="flat")
         sb = ttk.Scrollbar(body, command=txt.yview)
         txt.configure(yscrollcommand=sb.set)
@@ -743,6 +1059,9 @@ class App:
         self._row(bus2, q, "bw_load", self.combo(
             p + "bw_load", ("concentrated", "distributed"), width=16)); q += 1
         self._row(bus2, q, "bw_fault", self.entry(p + "fault", 10)); q += 1
+        if prefix in ("br", "lc"):
+            self._row(bus2, q, "link_bus", self.bus_combo(
+                f"link.{prefix}_bus", width=10)); q += 1
         self._row(bus2, q, "bw_runs", self.entry(p + "bw_runs", 10)); q += 1
         self._row(bus2, q, "bw_r", self.entry(p + "bw_r", 10)); q += 1
         self._row(bus2, q, "bw_x", self.entry(p + "bw_x", 10)); q += 1
@@ -772,7 +1091,7 @@ class App:
             extra_ccc=int(_f(g("extra"), self.t("extra_ccc"))),
             neutral_ccc=bool(g("nccc")),
             sets=int(_f(g("sets"), self.t("sets"))), max_size=g("max"),
-            length_ft=_f(g("len"), self.t("length")),
+            length_ft=_flen(g("len"), self.t("length")),
             pf=_f(g("pf"), self.t("pf")),
             vd_limit_pct=_f(g("vd"), self.t("vd_limit")),
             conduit_type=g("conduit"), min_size=g("min"),
@@ -939,7 +1258,6 @@ class App:
         self._row(g, r, "cont_pct", self.entry("br.cont")); r += 1
         self._row(g, r, "ocpd_given", self.entry("br.ocpd")); r += 1
         self._row(g, r, "largest_motor_va", self.entry("br.motor_va")); r += 1
-        self.calc_button(g, self.calc_branch, r)
         self.wiring_group(f, "br", 1)
         self.results_area(f, "br")
 
@@ -1015,7 +1333,6 @@ class App:
         ttk.Checkbutton(g, variable=self.v["mo.eeb"],
                         text=self.t("design_b_ee")) \
             .grid(row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
-        self.calc_button(g, self.calc_motor, r)
         self.wiring_group(f, "mo", 1, allow_busway=False)
         self.results_area(f, "mo")
 
@@ -1065,6 +1382,9 @@ class App:
         self._row(g, r, "pri_method", self.combo(
             "xf.pri_method", ("cable", "busway"))); r += 1
         self._row(g, r, "pri_fault", self.entry("xf.pri_fault")); r += 1
+        ttk.Checkbutton(g, variable=self.v["link.xf_src"],
+                        text=self.t("link_xf_src")).grid(
+            row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
         ttk.Label(g, text=self.t("pri_bw_note"), foreground="#57606a",
                   wraplength=300).grid(row=r, column=0, columnspan=2,
                                        sticky="w", padx=4); r += 1
@@ -1073,7 +1393,6 @@ class App:
                   "高壓一次側電纜：沿用「" + self.t("tab_mv") + "」頁設定",
                   foreground="#57606a", wraplength=300).grid(
             row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
-        self.calc_button(g, self.calc_xfmr, r)
         self.wiring_group(f, "xf", 1, show_voltage=False,
                           method_label="sec_method")
         self.results_area(f, "xf")
@@ -1110,7 +1429,7 @@ class App:
             pri = self.wiring_input("xf")
             pri.method = g("pri_method")
             pri.wiring = "3ph3w" if x.phases == 3 else "1ph2w"
-            pri.length_ft = _f(g("pri_len"), self.t("pri_length"))
+            pri.length_ft = _flen(g("pri_len"), self.t("pri_length"))
             pri.fault_ka = _f(g("pri_fault") or 0, self.t("pri_fault"))
             mv = self._mv_input() if x.pri_v > 1000 else None
             res = E.design_transformer(x, sec_wiring=sec, pri_wiring=pri,
@@ -1140,7 +1459,6 @@ class App:
         self._row(g, r, "ocpd_type", self.combo("mv.ocpd_type",
                                                 ("fuse", "relay"))); r += 1
         self._row(g, r, "ocpd_amps", self.entry("mv.ocpd")); r += 1
-        self.calc_button(g, self.calc_mv, r)
         g2 = self.group(f, "grp_conditions", 1)
         r = 0
         self._row(g2, r, "fault_ka", self.entry("mv.fault")); r += 1
@@ -1152,6 +1470,9 @@ class App:
         self._row(g2, r, "cable_od", self.entry("mv.od")); r += 1
         ttk.Checkbutton(g2, variable=self.v["mv.egc"],
                         text=self.t("include_egc")).grid(
+            row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
+        ttk.Checkbutton(g2, variable=self.v["link.mv_src"],
+                        text=self.t("link_mv_src")).grid(
             row=r, column=0, columnspan=2, sticky="w", padx=4)
         self.results_area(f, "mv", colspan=2)
 
@@ -1187,7 +1508,7 @@ class App:
         ttk.Checkbutton(g, variable=self.v["tr.covered"],
                         text=self.t("tray_covered")).grid(
             row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
-        self.calc_button(g, self.calc_tray, r); r += 1
+        self.calc_button(g, self.calc_tray, r, text_key="show_tray"); r += 1
         self.calc_button(g, self.calc_capacity, r, text_key="capacity_table")
 
         g2 = self.group(f, "cable_kind", 1)
@@ -1439,7 +1760,7 @@ class App:
         self._row(g, r, "target_pf", self.entry("lc.tpf", 14)); r += 1
         self._row(g, r, "feeder_len_panel", self.entry("lc.flen", 14))
         r += 1
-        self.calc_button(g, self.calc_load, r); r += 1
+        self.calc_button(g, self.calc_load, r, text_key="show_load"); r += 1
         self.calc_button(g, self.calc_feeder, r, text_key="size_feeder"); r += 1
         ttk.Button(g, text=self.t("load_example"),
                    command=self.load_example).grid(
@@ -1534,7 +1855,8 @@ class App:
                 ("target_pf", g("lc.tpf"), "target_pf"),
                 ("feeder_length_ft", flen or "0", "feeder_len_panel")):
             try:
-                setattr(p, attr, _f(val, self.t(label)))
+                setattr(p, attr, (_flen if attr == "feeder_length_ft" else _f)(
+                    val, self.t(label)))
             except E.CalcError:
                 if strict:
                     raise
@@ -1953,7 +2275,8 @@ class App:
             if conv is str:
                 kw[name] = raw
             else:
-                kw[name] = conv(_f(raw or 0, self.t(name)))
+                parse = _flen if name == "length_ft" else _f
+                kw[name] = conv(parse(raw or 0, self.t(name)))
         return spec["cls"](**kw)
 
     def _lst_items(self, key):
@@ -2051,7 +2374,9 @@ class App:
         self._row(g, r, "src_xr", self.entry("sc.xr", 8)); r += 1
         ttk.Checkbutton(g, variable=self.v["sc.ztol"], text=self.t("z_tol"))\
             .grid(row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
-        self.calc_button(g, self.calc_sc, r)
+        ttk.Checkbutton(g, variable=self.v["link.sc_xf"],
+                        text=self.t("link_sc_xf")).grid(
+            row=r, column=0, columnspan=2, sticky="w", padx=4); r += 1
 
         e = self.group(f, "seg_kind", 1)
         p = "sc.e."
@@ -2122,7 +2447,8 @@ class App:
         self._row(g, r, "pcc_isc", self.entry("hm.isc", 10)); r += 1
         self._row(g, r, "pcc_il", self.entry("hm.il", 10)); r += 1
         self._row(g, r, "linear_a", self.entry("hm.lin", 10)); r += 1
-        self.calc_button(g, self.calc_harm, r)
+        self._row(g, r, "link_pcc", self.bus_combo("link.hm_bus", width=10))
+        r += 1
 
         e = self.group(f, "drives", 1)
         p = "hm.e."

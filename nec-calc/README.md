@@ -37,6 +37,8 @@ Other features · 其他：
 - **Live results** – every input change recalculates its tab; the first line of the results shows the answer with ✓ OK / ⚠ warnings / ✗ NG; a field that is not a number turns red, and the last valid result stays on screen, clearly marked. 輸入即自動計算；結果首行顯示答案與符合／警告／不符合；非數字欄位紅底標示，並保留上一次有效結果且明確標註。
 - **Never lose work** – New / Open / Save (Ctrl+S saves to the same file) / Save as, `*` in the title for unsaved changes, and the session is saved on close and restored on the next start. Shortcuts: Ctrl+N/O/S/E, Ctrl+Shift+S, F5, Delete. 新專案／開啟／儲存／另存新檔、標題列未儲存標記、關閉時自動保存並於下次開啟還原；快捷鍵。
 - The report export asks which tabs to include (the tabs you changed are pre-selected). 匯出報告可勾選頁面（預設為有修改的頁面）。
+- **System links** – the Short Circuit source feeds the MV cable and transformer primary, the Transformer tab feeds the first transformer of the short-circuit path, and any short-circuit bus can feed the harmonics PCC or a busway's available fault. Linked fields are read-only, so one change updates the whole chain. 系統連動：短路頁電源 → 高壓電纜／變壓器一次側、變壓器頁 → 短路路徑變壓器、短路匯流排 → 諧波 PCC／匯流排槽故障電流；連動欄位唯讀，一處修改全鏈更新。
+- **Laptop-friendly layout** – inputs scroll and the results always stay visible (drag the divider to resize); lengths accept meters (`30m`). 小螢幕也看得到結果（輸入區捲動、分隔線可拖曳）；長度可輸入公尺。
 
 Development specification 軟體開發規格書: [`docs/SPEC.md`](docs/SPEC.md) – scope, architecture, functional requirements, UI rules, data formats, tests, build and roadmap. It is updated with every change (`tests/test_spec.py` checks that it matches the code).
 
@@ -67,8 +69,8 @@ PIO.write_results("panel_load_calc.xlsx", panels, results, lang="zh")
 
 ## Mobile web version · 手機網頁版
 
-`web/` holds a phone-friendly version that runs in any browser (iPhone, Android, tablet, PC) with nothing to install. It covers the same six modules: branch/feeder, motor, transformer, MV cable, cable tray and panel load calculation. It also switches between 中文/EN and NEC 2023/2026.
-`web/` 為手機版網頁，iPhone / Android / 平板 / 電腦瀏覽器皆可直接使用，不需安裝，功能與桌面版相同（分路、馬達、變壓器、高壓電纜、電纜架、盤負載），可切換中英文與 NEC 版本。
+`web/` holds a phone-friendly version that runs in any browser (iPhone, Android, tablet, PC) with nothing to install. It covers branch/feeder, motor, transformer, MV cable, cable tray, panel loads (several panels), short circuit and harmonics, and switches between 中文/EN and NEC 2023/2026. **Save project file / Open project file** use the same `.json` as the desktop version, so work moves between phone and PC.
+`web/` 為手機版網頁，iPhone / Android / 平板 / 電腦瀏覽器皆可直接使用，不需安裝：分路、馬達、變壓器、高壓電纜、電纜架、盤負載（多盤）、短路、諧波，可切換中英文與 NEC 版本；「匯出／匯入專案檔」與電腦版使用相同 `.json`，手機與電腦可互通。
 
 - `web/necalc.js` is a line-for-line JavaScript port of the Python engine.
 - `web/necalc_data.js` is generated from `necalc/tables.py`, `codes.py` and `i18n.py` by `python web/build_data.py`, so both versions use the same NEC data and wording.

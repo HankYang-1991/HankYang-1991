@@ -51,7 +51,7 @@ TEXT = {
     "neutral_ccc": ("Neutral is CCC (non-linear)", "中性線計為載流導體 (非線性負載)"),
     "sets": ("Parallel sets (0 = auto)", "並聯組數 (0 = 自動)"),
     "max_size": ("Max size for auto parallel", "自動並聯最大線徑"),
-    "length": ("One-way length (ft)", "單程長度 (ft)"),
+    "length": ("One-way length (ft, or 30m)", "單程長度 (ft，可輸入 30m)"),
     "pf": ("Power factor", "功率因數"),
     "vd_limit": ("Voltage-drop limit (%)", "壓降限制 (%)"),
     "conduit_type": ("Conduit type", "導線管種類"),
@@ -85,7 +85,7 @@ TEXT = {
     "sec_device": ("Secondary device", "二次側保護"),
     "lv_scheme": ("≤1000 V protection scheme", "≤1000 V 保護方式"),
     "sec_length": ("Secondary length (ft)", "二次側長度 (ft)"),
-    "pri_length": ("Primary length (ft)", "一次側長度 (ft)"),
+    "pri_length": ("Primary length (ft, or 30m)", "一次側長度 (ft，可輸入 30m)"),
     "grp_primary": ("Primary conductors", "一次側導線"),
     "grp_secondary": ("Secondary conductors", "二次側導線"),
 
@@ -368,6 +368,10 @@ TEXT = {
     "w_z_approx": (
         "{size} is not listed in Chapter 9 Table 9 - impedance approximated",
         "{size} 未列於第 9 章表 9，阻抗為近似值"),
+    "w_volt_system": (
+        "{volts:g} V is unusual for a {wiring} system - check the voltage "
+        "(three-phase uses line-to-line voltage) and the system",
+        "{volts:g} V 與 {wiring} 系統不相符 - 請確認電壓（三相請輸入線電壓）與系統"),
     "w_conduit_none": (
         "No single {ctype} conduit fits - use more raceways",
         "單一 {ctype} 導線管無法容納，請增加配管"),
@@ -930,6 +934,28 @@ TEXT = {
     "report_pick": ("Include in the report:", "報告包含："),
     "ok_btn": ("OK", "確定"),
     "hl_warn": ("{n} warning(s)", "{n} 項警告"),
+    "show_tray": ("Tray sizing", "電纜架選定"),
+    "link_none": ("— not linked —", "— 不連動 —"),
+    "confirm_del_panel": ("Tap again to delete this panel", "再按一次以刪除此盤"),
+    "proj_export": ("Save project file", "匯出專案檔"),
+    "proj_import": ("Open project file", "匯入專案檔"),
+    "proj_note": ("Same .json file as the desktop version: move work between "
+                  "phone and PC", "與電腦版相同的 .json 專案檔，手機與電腦可互通"),
+    "proj_saved": ("Project file saved", "已匯出專案檔"),
+    "proj_loaded": ("Opened {file}", "已匯入 {file}"),
+    "proj_bad": ("Not a project file of this calculator", "不是本軟體的專案檔"),
+    "proj_unavailable": ("Saving files is not available here - open the "
+                         "page in a browser or on a computer",
+                         "此處無法儲存檔案，請改用瀏覽器或電腦開啟"),
+    "link_bus": ("Fault kA from SC bus", "故障電流依短路匯流排"),
+    "link_pcc": ("PCC from SC bus", "PCC 依短路匯流排"),
+    "link_mv_src": ("🔗 kV and fault kA from the Short Circuit tab source",
+                    "🔗 kV 與故障電流依「短路 / IC 值」頁電源"),
+    "link_xf_src": ("🔗 Primary voltage and fault from the Short Circuit "
+                    "tab source", "🔗 一次側電壓與故障電流依「短路 / IC 值」頁電源"),
+    "link_sc_xf": ("🔗 First transformer of the path = Transformer tab",
+                   "🔗 路徑第一台變壓器依「變壓器」頁"),
+    "show_load": ("Load calculation", "負載計算"),
     "no_results": ("Nothing to export yet", "尚無可匯出的結果"),
     "opened": ("Opened {file}", "已開啟 {file}"),
 
@@ -937,8 +963,8 @@ TEXT = {
     "panel_list": ("Panels", "盤清單"),
     "new_panel": ("New panel", "新增盤"),
     "delete_panel": ("Delete panel", "刪除盤"),
-    "feeder_len_panel": ("Feeder length ft (blank = wiring tab)",
-                         "幹線長度 ft (空白=依配線頁)"),
+    "feeder_len_panel": ("Feeder length (ft / 30m, blank = wiring tab)",
+                         "幹線長度 (ft / 30m，空白=依配線頁)"),
     "import_excel": ("Import Excel / CSV", "匯入 Excel / CSV"),
     "export_excel": ("Export Excel", "匯出 Excel"),
     "excel_template": ("Excel template", "Excel 範本"),

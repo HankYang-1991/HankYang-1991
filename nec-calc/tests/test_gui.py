@@ -234,6 +234,93 @@ class GuiSmokeTest(unittest.TestCase):
             root.destroy()
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_system_links(self):
+        """One change in the source tab updates the linked tabs."""
+        from necalc import gui as G
+        root = tk.Tk()
+        try:
+            app = G.App(root)
+            app.v["sc.fault"].set("25")
+            app.v["link.mv_src"].set(True)
+            app.v["link.xf_src"].set(True)
+            app.flush()
+            self.assertEqual(app.v["mv.kv"].get(), "24.9")
+            self.assertEqual(app.v["mv.fault"].get(), "25")
+            self.assertEqual(app.v["xf.pri_v"].get(), "24900")
+            self.assertEqual(app.v["xf.pri_fault"].get(), "25")
+            w = app._widgets["mv.fault"][0]
+            self.assertEqual(str(w.cget("state")), "disabled")
+            # utility fault change flows to MV and transformer
+            app.v["sc.fault"].set("31.5")
+            app.flush()
+            app.flush()
+            self.assertEqual(app.v["mv.fault"].get(), "31.5")
+            self.assertEqual(app.v["xf.pri_fault"].get(), "31.5")
+            # transformer tab drives the first transformer of the SC path
+            app.v["link.sc_xf"].set(True)
+            app.v["xf.kva"].set("2000")
+            app.flush()
+            app.flush()
+            first = next(x for x in app.sc_segs if x.kind == "xfmr")
+            self.assertEqual(first.kva, 2000.0)
+            self.assertEqual(first.sec_v, 480.0)
+            # SC buses feed the harmonics PCC and the busway fault
+            app.v["link.hm_bus"].set("MSB")
+            app.v["link.lc_bus"].set("DP-1")
+            app.flush()
+            app.flush()
+            buses = app._sc_buses()
+            self.assertEqual(app.v["hm.isc"].get(),
+                             f"{round(buses['MSB']['isc_ka'], 2):g}")
+            self.assertEqual(app.v["lc.w.fault"].get(),
+                             f"{round(buses['DP-1']['total_ka'], 2):g}")
+            self.assertEqual(app.results["hm"][1].summary["ratio"] > 0, True)
+            # unlink: the field is editable again
+            app.v["link.mv_src"].set(False)
+            self.assertEqual(str(w.cget("state")), "normal")
+            # links are saved with the project
+            self.assertTrue(app.project_dict()["vars"]["link.sc_xf"])
+            # meters are accepted in length fields
+            app.v["br.w.len"].set("30m")
+            app.flush()
+            self.assertNotIn("br", app.stale)
+            self.assertAlmostEqual(app.wiring_input("br").length_ft,
+                                   30 * G.M_TO_FT)
+            # implausible voltage for the system is flagged
+            app.v["br.w.wiring"].set("3ph4w")
+            app.flush()
+            keys = [k for k, _ in app.results["br"][1].warnings]
+            self.assertIn("w_volt_system", keys)
+        finally:
+            root.destroy()
+
+    def test_web_project_file(self):
+        """A project saved by the web version opens in the desktop app."""
+        import json
+        from necalc import gui as G
+        path = os.path.join(os.path.dirname(__file__), "fixtures",
+                            "web_project.json")
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        root = tk.Tk()
+        try:
+            app = G.App(root)
+            app.load_project_dict(d)
+            self.assertEqual([p.name for p in app.panels], ["OLD-1", "PANEL-2"])
+            self.assertAlmostEqual(app.panels[1].feeder_length_ft,
+                                   30 * G.M_TO_FT, 1)
+            self.assertEqual(app.v["br.value"].get(), "9,600")
+            self.assertEqual(app.stale, set())
+            for key in G.TAB_KEYS:
+                self.assertIn(key, app.results, key)
+            # and the desktop file keeps the same shape for the web version
+            out = app.project_dict()
+            for k in ("vars", "panels", "tray_cables", "sc_segments",
+                      "harm_drives"):
+                self.assertIn(k, out)
+        finally:
+            root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

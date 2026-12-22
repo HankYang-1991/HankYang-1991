@@ -190,6 +190,13 @@ ol.steplist li .rf { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; }
 .sub { margin-top: 14px; padding-top: 12px; border-top: 2px solid var(--line); }
 .sub > h4 { margin: 0 0 4px; font: 600 18px/1.2 var(--f-display); letter-spacing: .02em; }
 .toast { font-size: 12.5px; color: var(--ok); min-height: 1em; }
+.projbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.projbar .btn { min-height: 34px; font-size: 13.5px; padding: 0 12px; }
+.projbar .note { margin: 0; flex: 1 1 160px; }
+.panelbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 12px; }
+.panelbar .btn-row { margin-top: 0; }
+.allp td, .allp th { white-space: nowrap; }
+.allp td.txt { white-space: normal; min-width: 220px; }
 .tbl-wrap { overflow-x: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; }
 table.cap { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
 table.cap th, table.cap td { padding: 6px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
@@ -299,8 +306,9 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
       tr: { type: "ladder", depth: "4", width: "0", covered: false, arr: "random", ambient: "30",
             cables: EXAMPLE_CABLES.map(function (c) { return N.trayCable(c); }), example: true,
             cap_kind: "lv_multi", cap_n: "3", cap_mat: "cu", cap_ins: "25kV_133", show_cap: false },
-      lc: { name: "LP-1", system: "208Y/120", div: "1.0", tpf: "0.95",
+      lc: { name: "LP-1", system: "208Y/120", div: "1.0", tpf: "0.95", flen: "",
             loads: EXAMPLE_LOADS.map(function (l) { return N.loadItem(l); }), example: true },
+      panels: null, cur: 0, lc_all: false,
       lcw: wDef({ len: "100", vd: "2" }),
       sc: { kv: "24.9", fault: "0", xr: "15", ztol: true, example: true,
             segs: EXAMPLE_SEGS.map(function (x) { return N.scSegment(x); }) },
@@ -324,12 +332,22 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     ["brw", "xfw", "lcw", "mow"].forEach(function (k) {
       if (d[k].bw_neutral === "n200") d[k].bw_neutral = "harm_y";
     });
+    return fixPanels(d);
+  }
+  // several panels; S.lc is always the panel being edited (S.panels[S.cur])
+  function fixPanels(d) {
+    if (!Array.isArray(d.panels) || !d.panels.length) d.panels = [d.lc];
+    d.panels.forEach(function (p) { if (p.flen === undefined) p.flen = ""; if (!Array.isArray(p.loads)) p.loads = []; });
+    d.cur = Math.min(Math.max(parseInt(d.cur, 10) || 0, 0), d.panels.length - 1);
+    d.lc = d.panels[d.cur];
     return d;
   }
   var S = loadState();
   var UI = { edit: { lc: null, tr: null, sc: null, hm: null }, draft: { lc: null, tr: null, sc: null, hm: null },
     clearArm: {}, stepsOpen: {} };
-  function save() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { /* ignore */ } }
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(Object.assign({}, S, { lc: undefined }))); } catch (e) { /* ignore */ }
+  }
 
   function t(k, p) { return N.tr(k, S.lang, p); }
   function o(c) { return N.opt(c, S.lang); }
@@ -349,13 +367,31 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     for (var i = i0; i < parts.length - 1; i++) obj = obj[parts[i]];
     obj[parts[parts.length - 1]] = v;
   }
+  var LEN_LABELS = { length: 1, pri_length: 1, feeder_len_panel: 1 };
+  var M_TO_FT = 3.28084;
+  function parseNum(v) {          // 1,500 -> 1500; 1/2 -> 0.5; 1-1/2 -> 1.5
+    var s = String(v === null || v === undefined ? "" : v).trim().replace(/[,\s]/g, "");
+    if (s === "") return NaN;
+    var x = Number(s);
+    if (isFinite(x)) return x;
+    var m = /^(?:(\d+)-)?(\d*\.?\d+)(?:\/(\d+))?$/.exec(s);
+    if (!m || (m[1] && !m[3])) return NaN;
+    x = parseFloat(m[2]);
+    if (m[3]) { if (Number(m[3]) === 0) return NaN; x /= Number(m[3]); }
+    return x + (m[1] ? Number(m[1]) : 0);
+  }
+  function parseLen(v) {          // feet; "30m" -> 98.4 ft
+    var s = String(v === null || v === undefined ? "" : v).trim(), m = /^(.*?)\s*(m|ft|')$/i.exec(s);
+    if (m && m[1]) return parseNum(m[1]) * (m[2].toLowerCase() === "m" ? M_TO_FT : 1);
+    return parseNum(s);
+  }
   function num(v, labelKey, optional) {
     var s = String(v === null || v === undefined ? "" : v).trim();
     if (s === "") {
       if (optional) return null;
       throw new N.CalcError("err_input", { field: t(labelKey) });
     }
-    var x = Number(s);
+    var x = LEN_LABELS[labelKey] ? parseLen(s) : parseNum(s);
     if (!isFinite(x)) throw new N.CalcError("err_input", { field: t(labelKey) });
     return x;
   }
@@ -378,7 +414,7 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
         }).join("") + "</select>";
     } else {
       var list = f.list ? ' list="dl-' + id + '"' : "";
-      var mode = f.type === "text" ? 'type="text" autocomplete="off"' : 'type="text" inputmode="decimal" autocomplete="off"';
+      var mode = (f.type === "text" || LEN_LABELS[f.label]) ? 'type="text" autocomplete="off"' : 'type="text" inputmode="decimal" autocomplete="off"';
       ctl = "<input " + mode + ' id="' + id + '" data-path="' + f.path + '" data-type="' + f.type + '" value="' + esc(v) + '"' +
         (f.ph ? ' placeholder="' + esc(f.ph) + '"' : "") + list + ">";
       if (f.list) ctl += '<datalist id="dl-' + id + '">' + f.list.map(function (x) { return '<option value="' + esc(x) + '">'; }).join("") + "</datalist>";
@@ -615,10 +651,19 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
 
   // ---- panel load calculation ----
   function formLoad() {
-    var p = "lc", h = '<div class="card">' + grid([
+    var p = "lc", h = '<div class="card"><div class="panelbar"><label class="fld" for="lc-panel"><span class="lbl">' +
+      esc(t("panel_list")) + '</span><select id="lc-panel">' + S.panels.map(function (q, i) {
+        return '<option value="' + i + '"' + (i === S.cur ? " selected" : "") + ">" + esc(q.name) + " · " + esc(q.system) + "</option>";
+      }).join("") + '</select></label><div class="btn-row">' +
+      '<button type="button" class="btn" data-act="pnl-new">' + esc(t("new_panel")) + "</button>" +
+      '<button type="button" class="btn danger" data-act="pnl-del"' + (S.panels.length < 2 ? " disabled" : "") + ">" +
+      esc(UI.clearArm.pnl ? t("confirm_del_panel") : t("delete_panel")) + "</button>" +
+      '<button type="button" class="btn' + (S.lc_all ? " primary" : "") + '" data-act="pnl-all" aria-pressed="' + (S.lc_all ? "true" : "false") +
+      '">' + esc(t("calc_all_panels")) + "</button></div></div>" + grid([
       F(p + ".name", "panel_name", "text"),
       F(p + ".system", "panel_system", "sel", { opts: D.system_order, lab: String }),
-      F(p + ".div", "diversity", "num"), F(p + ".tpf", "target_pf", "num")
+      F(p + ".div", "diversity", "num"), F(p + ".tpf", "target_pf", "num"),
+      F(p + ".flen", "feeder_len_panel", "num", { wide: true })
     ]) + moreBlock(wiringFields("lcw", { voltage: false, pf: false }), false) + "</div>";
     var calc = null;
     try { calc = N.calculateLoads(panelFromState()); } catch (e) { calc = null; }
@@ -659,15 +704,50 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     ]) + '<div class="btn-row"><button type="button" class="btn primary" data-act="lc-save">' + esc(t("save_item")) +
       '</button><button type="button" class="btn" data-act="lc-cancel">' + esc(t("cancel")) + "</button></div></div>";
   }
-  function panelFromState() {
-    var g = S.lc;
+  function panelFromState(g) {
+    g = g || S.lc;
     return N.panelInput({ name: g.name, system: g.system, diversity: num(g.div, "diversity"),
       target_pf: num(g.tpf, "target_pf"), loads: g.loads.map(function (l) { return N.loadItem(l); }), edition: S.ed });
   }
-  function calcLoad() {
-    var p = panelFromState(), c = N.calculateLoads(p), feeder = null, ferr = null;
-    try { feeder = N.sizeFeeder(p, c, wiringInput(S.lcw, { pf: 0.9 })); } catch (e) { if (e instanceof N.CalcError) ferr = e; else throw e; }
+  function onePanel(g) {
+    var p = panelFromState(g), c = N.calculateLoads(p), feeder = null, ferr = null;
+    var ov = { pf: 0.9 }, fl = num(g.flen, "feeder_len_panel", true);
+    if (fl) ov.length_ft = fl;
+    try { feeder = N.sizeFeeder(p, c, wiringInput(S.lcw, ov)); } catch (e) { if (e instanceof N.CalcError) ferr = e; else throw e; }
     return { panel: p, calc: c, feeder: feeder, ferr: ferr };
+  }
+  function calcLoad() {
+    if (!S.lc_all) return onePanel(S.lc);
+    return { all: S.panels.map(function (g) {
+      try { return onePanel(g); } catch (e) { if (e instanceof N.CalcError) return { name: g.name, system: g.system, err: e }; throw e; }
+    }) };
+  }
+  function allPanelsCard(list) {
+    var tot = [0, 0, 0, 0], text = [], rows = list.map(function (r) {
+      if (r.err) {
+        text.push(r.name + ": " + N.tr(r.err.key, S.lang, r.err.params));
+        return "<tr><td>" + esc(r.name) + "</td><td>" + esc(r.system) + '</td><td colspan="8" class="ng">' +
+          esc(N.tr(r.err.key, S.lang, r.err.params)) + "</td></tr>";
+      }
+      var c = r.calc, f = r.feeder, vals = [c.connected.kva_arith, c.demand.kva, c.coincident.kva, c.design_kva];
+      vals.forEach(function (v, i) { tot[i] += v; });
+      var ft = f ? (f.summary.busway_text || f.summary.wire_text || "") : (r.ferr ? N.tr(r.ferr.key, S.lang, r.ferr.params) : "");
+      var cells = [r.panel.name, r.panel.system].concat(vals.map(function (v) { return v.toFixed(2); }),
+        [c.i_design.toFixed(1), f ? String(f.summary.ocpd) : "-", f && f.summary.vd_pct !== null && f.summary.vd_pct !== undefined ?
+          f.summary.vd_pct.toFixed(2) : "-", ft]);
+      text.push(cells.join("\t"));
+      return "<tr>" + cells.map(function (x, i) { return "<td" + (i === 9 ? ' class="txt' + (r.ferr ? " ng" : "") + '"' : "") + ">" +
+        esc(x) + "</td>"; }).join("") + "</tr>";
+    });
+    var head = ["xl_panel", "xl_system", "ps_conn", "ps_dem", "ps_coin", "ps_design", "ps_amps", "ps_ocpd", "ps_vd", "ps_feeder"].map(t);
+    rows.push('<tr><th colspan="2">' + esc(t("xl_total")) + "</th>" + tot.map(function (v) { return "<th>" + v.toFixed(2) + "</th>"; }).join("") +
+      '<th colspan="4"></th></tr>');
+    lastText.lc = [head.join("\t")].concat(text, [t("xl_total") + "\t\t" + tot.map(function (v) { return v.toFixed(2); }).join("\t")]).join("\n");
+    return '<section class="card"><div class="res-head"><h3>' + esc(t("all_panels_title") + " (" + list.length + ")") +
+      '</h3><span class="toast" id="toast-lc" aria-live="polite"></span><button type="button" class="btn" data-act="copy">' +
+      esc(t("copy_results")) + '</button></div><div class="keys"><div class="key"><div class="k">Σ ' + esc(t("lc_design")) +
+      '</div><div class="v">' + esc(tot[3].toFixed(1) + " kVA") + "</div></div></div>" +
+      tableHtml(head, rows).replace('class="cap"', 'class="cap allp"') + '<p class="note">' + esc(t("xl_total_note")) + "</p></section>";
   }
 
   // ---- short circuit / IC ----
@@ -916,7 +996,9 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     var h = "";
     try {
       var r = CALCS[id]();
-      if (id === "lc") {
+      if (id === "lc" && r.all) {
+        h = allPanelsCard(r.all);
+      } else if (id === "lc") {
         h = loadResultCard(r);
         var txt = [r.panel.name + " (" + r.panel.system + ")"].concat(N.loadSummaryRows(r.calc, S.lang).map(function (x) { return x[0] + ": " + x[1]; }))
           .concat(N.loadNotes(r.calc, S.lang));
@@ -949,7 +1031,10 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     var mod = MODULES.filter(function (m) { return m.id === S.tab; })[0] || MODULES[0];
     var app = document.getElementById("app");
     app.innerHTML = '<div class="module"><div class="inputs"><div><p class="lead">' + esc(t("web_subtitle")) + '</p><h2 class="mod-title">' + esc(t(mod.title)) +
-      '</h2><p class="mod-sub">' + esc(t("auto_calc_note")) + "</p></div>" + FORMS[mod.id]() +
+      '</h2><p class="mod-sub">' + esc(t("auto_calc_note")) + '</p><div class="projbar">' +
+      '<button type="button" class="btn" data-act="proj-save">' + esc(t("proj_export")) + "</button>" +
+      '<button type="button" class="btn" data-act="proj-open">' + esc(t("proj_import")) + "</button>" +
+      '<p class="note" id="proj-msg">' + esc(UI.projMsg || t("proj_note")) + "</p></div></div>" + FORMS[mod.id]() +
       '</div><div class="results" id="results" aria-live="polite"></div></div>';
     renderResults();
   }
@@ -1005,12 +1090,19 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     }
     save();
     if (/\.method$/.test(path)) { rerenderForm(); return; }
-    if (path.indexOf("lc.") === 0 && S.tab === "lc" && e.type === "change" && /^lc\.(system|div|tpf)$/.test(path)) { rerenderForm(); return; }
+    if (path.indexOf("lc.") === 0 && S.tab === "lc" && e.type === "change" && /^lc\.(name|system|div|tpf|flen)$/.test(path)) { rerenderForm(); return; }
     schedule();
   }
   var app = document.getElementById("app");
   app.addEventListener("input", onField);
-  app.addEventListener("change", function (e) { if (e.target.tagName === "SELECT" || e.target.type === "checkbox") onField(e); });
+  app.addEventListener("change", function (e) {
+    if (e.target.id === "lc-panel") {
+      S.cur = parseInt(e.target.value, 10) || 0; S.lc = S.panels[S.cur]; UI.edit.lc = null; UI.draft.lc = null;
+      save(); rerenderForm(); return;
+    }
+    if (e.target.id === "proj-file") { openProjectFile(e.target); return; }
+    if (e.target.tagName === "SELECT" || e.target.type === "checkbox" || e.target.dataset.path === "lc.name") onField(e);
+  });
   app.addEventListener("toggle", function (e) {
     var d = e.target;
     if (d.dataset && d.dataset.steps) UI.stepsOpen[d.dataset.steps] = d.open;
@@ -1021,7 +1113,11 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     var act = b.dataset.act, i = b.dataset.i !== undefined ? parseInt(b.dataset.i, 10) : null;
     var listKey = act.slice(0, 2), kind = act.slice(3);
     ["lc", "tr", "sc", "hm"].forEach(function (k) { if (act !== k + "-clear") UI.clearArm[k] = false; });
+    if (act !== "pnl-del") UI.clearArm.pnl = false;
     if (act === "copy") { copyResults(); return; }
+    if (act === "proj-save") { saveProjectFile(); return; }
+    if (act === "proj-open") { pickProjectFile(); return; }
+    if (act === "pnl-new" || act === "pnl-del" || act === "pnl-all") { panelAction(act); return; }
     if (act === "tr-cap") { S.tr.show_cap = !S.tr.show_cap; save(); rerenderForm(); return; }
     var listName = { lc: "loads", tr: "cables", sc: "segs", hm: "drives" }[listKey];
     var maker = { lc: N.loadItem, tr: N.trayCable, sc: N.scSegment, hm: N.harmDrive }[listKey];
@@ -1081,6 +1177,135 @@ table.cap td.okc { color: var(--ok); font-weight: 600; }
     N.cableOd(c);
     return c;
   }
+  function panelAction(act) {
+    if (act === "pnl-new") {
+      var names = S.panels.map(function (q) { return q.name.toLowerCase(); }), n = S.panels.length + 1;
+      while (names.indexOf(("PANEL-" + n).toLowerCase()) >= 0) n++;
+      S.panels.push({ name: "PANEL-" + n, system: S.lc.system, div: "1.0", tpf: "0.95", flen: "", loads: [], example: false });
+      S.cur = S.panels.length - 1;
+    } else if (act === "pnl-del") {
+      if (S.panels.length < 2) return;
+      if (!UI.clearArm.pnl) { UI.clearArm.pnl = true; rerenderForm(); return; }
+      UI.clearArm.pnl = false;
+      S.panels.splice(S.cur, 1);
+      S.cur = Math.min(S.cur, S.panels.length - 1);
+    } else if (act === "pnl-all") {
+      S.lc_all = !S.lc_all;
+    }
+    S.lc = S.panels[S.cur]; UI.edit.lc = null; UI.draft.lc = null;
+    save(); rerenderForm();
+  }
+
+  // ---- project file: same JSON as the desktop version (necalc-project v2) ----
+  var GROUPS = [["br", "br"], ["brw", "br.w"], ["mo", "mo"], ["mow", "mo.w"], ["xf", "xf"], ["xfw", "xf.w"], ["mv", "mv"],
+    ["tr", "tr"], ["lcw", "lc.w"], ["sc", "sc"], ["hm", "hm"]];
+  var SKIP = { cables: 1, loads: 1, segs: 1, drives: 1, example: 1, cap_kind: 1, cap_n: 1, cap_mat: 1, cap_ins: 1, show_cap: 1 };
+  var KEYS = {
+    load: ["name", "category", "qty", "rating", "unit", "pf", "efficiency", "voltage", "phases", "continuous", "demand_factor", "phase_conn", "hp", "circuit"],
+    cable: ["name", "kind", "size", "n_cond", "qty", "od_in", "material", "ins_level"],
+    seg: ["name", "kind", "kva", "z_pct", "xr", "sec_v", "length_ft", "size", "sets", "material", "conduit", "rating", "device", "aic_ka", "motor_a"],
+    drive: ["name", "qty", "hp", "drive_type", "load_pct", "input_a", "thd_pct"]
+  };
+  function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = o[k] === undefined ? null : o[k]; }); return r; }
+  function projectData() {
+    var vars = { lang: S.lang, edition: S.ed };
+    GROUPS.forEach(function (g) {
+      Object.keys(S[g[0]]).forEach(function (k) {
+        if (SKIP[k]) return;
+        var v = S[g[0]][k];
+        vars[g[1] + "." + k] = typeof v === "boolean" ? v : String(v === null || v === undefined ? "" : v);
+      });
+    });
+    ["name", "system", "div", "tpf", "flen"].forEach(function (k) { vars["lc." + k] = String(S.lc[k] === undefined ? "" : S.lc[k]); });
+    var panels = S.panels.map(function (q) {
+      var fl = parseLen(q.flen);
+      return { name: q.name, system: q.system, diversity: isFinite(parseNum(q.div)) ? parseNum(q.div) : 1,
+        target_pf: isFinite(parseNum(q.tpf)) ? parseNum(q.tpf) : 0.95, edition: S.ed, feeder_length_ft: isFinite(fl) ? fl : 0,
+        loads: q.loads.map(function (l) { return pick(Object.assign({ circuit: "" }, N.loadItem(l)), KEYS.load); }) };
+    });
+    return { format: "necalc-project", version: 2, vars: vars, panels: panels, cur_panel: S.cur,
+      panel_loads: panels[S.cur].loads,
+      tray_cables: S.tr.cables.map(function (c) { return pick(N.trayCable(c), KEYS.cable); }),
+      sc_segments: S.sc.segs.map(function (x) { return pick(N.scSegment(x), KEYS.seg); }),
+      harm_drives: S.hm.drives.map(function (x) { return pick(N.harmDrive(x), KEYS.drive); }) };
+  }
+  function applyProject(d) {
+    if (!d || d.format !== "necalc-project" || typeof d.vars !== "object" || d.vars === null) throw new Error("format");
+    var v = d.vars, ns = defaults();
+    if (v.lang === "en" || v.lang === "zh") ns.lang = v.lang;
+    if (v.edition === "2023" || v.edition === "2026") ns.ed = v.edition;
+    GROUPS.forEach(function (g) {
+      var obj = ns[g[0]];
+      Object.keys(obj).forEach(function (k) {
+        var key = g[1] + "." + k;
+        if (SKIP[k] || !Object.prototype.hasOwnProperty.call(v, key)) return;
+        obj[k] = typeof obj[k] === "boolean" ? !!v[key] : (typeof obj[k] === "number" ? Number(v[key]) : String(v[key]));
+      });
+    });
+    function list(a, maker, keys) { return Array.isArray(a) ? a.map(function (x) { return maker(pick(x || {}, keys)); }) : null; }
+    var tc = list(d.tray_cables, N.trayCable, KEYS.cable); if (tc) { ns.tr.cables = tc; ns.tr.example = false; }
+    var sg = list(d.sc_segments, N.scSegment, KEYS.seg); if (sg) { ns.sc.segs = sg; ns.sc.example = false; }
+    var dr = list(d.harm_drives, N.harmDrive, KEYS.drive); if (dr) { ns.hm.drives = dr; ns.hm.example = false; }
+    var sys = D.system_order;
+    function panel(q, loads) {
+      return { name: String(q.name || "PANEL"), system: sys.indexOf(q.system) >= 0 ? q.system : "208Y/120",
+        div: String(q.diversity === undefined || q.diversity === null ? "1.0" : q.diversity),
+        tpf: String(q.target_pf === undefined || q.target_pf === null ? "0.95" : q.target_pf),
+        flen: q.feeder_length_ft ? String(Math.round(q.feeder_length_ft * 100) / 100) : (q.flen || ""),
+        loads: list(loads, N.loadItem, KEYS.load) || [], example: false };
+    }
+    if (Array.isArray(d.panels) && d.panels.length) ns.panels = d.panels.map(function (q) { return panel(q || {}, (q || {}).loads); });
+    else ns.panels = [panel({ name: v["lc.name"], system: v["lc.system"], diversity: v["lc.div"], target_pf: v["lc.tpf"],
+      flen: v["lc.flen"] }, d.panel_loads)];
+    ns.cur = d.cur_panel;
+    ns.tab = S.tab;
+    S = fixPanels(ns);
+  }
+  var DL = null;   // claude.ai "downloads" capability, when this page runs there
+  try {
+    if (window.claude && typeof window.claude.use === "function")
+      window.claude.use("downloads").then(function (x) { DL = x; }, function () {});
+  } catch (e) { /* offline copy: plain browser download */ }
+  function projMsg(m, bad) {
+    UI.projMsg = m;
+    var el = document.getElementById("proj-msg");
+    if (el) { el.textContent = m; el.style.color = bad ? "var(--ng)" : "var(--ok)"; }
+  }
+  function saveProjectFile() {
+    var name = (S.lc.name || "nec").replace(/[^\w\-]+/g, "_") + "_project.json", json = JSON.stringify(projectData(), null, 2);
+    function plain() {
+      var a = document.createElement("a"), url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      projMsg(t("proj_saved"));
+    }
+    if (DL) DL.save({ filename: name, data: json }).then(function () { projMsg(t("proj_saved")); }, function (err) {
+      if (err && err.code === "declined") return;
+      if (err && (err.code === "unavailable" || err.code === "host_unavailable")) { projMsg(t("proj_unavailable"), true); return; }
+      projMsg(t("error") + ": " + (err && err.message || err), true);
+    });
+    else plain();
+  }
+  function pickProjectFile() {
+    var inp = document.getElementById("proj-file");
+    if (!inp) {
+      inp = document.createElement("input"); inp.type = "file"; inp.id = "proj-file"; inp.accept = ".json,application/json";
+      inp.style.display = "none"; app.appendChild(inp);
+    }
+    inp.value = ""; inp.click();
+  }
+  function openProjectFile(inp) {
+    var f = inp.files && inp.files[0];
+    if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      try { applyProject(JSON.parse(String(rd.result))); }
+      catch (e) { projMsg(t("proj_bad"), true); return; }
+      save(); render(); projMsg(t("proj_loaded", { file: f.name }));
+    };
+    rd.readAsText(f);
+  }
+
   function alertInline(btn, msg) {
     var p = btn.parentNode.querySelector(".err");
     if (!p) { p = document.createElement("div"); p.className = "err"; p.style.flexBasis = "100%"; btn.parentNode.appendChild(p); }

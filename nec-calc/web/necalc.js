@@ -250,10 +250,17 @@
       a_derated: aDer, a_eff: aEff, ok_term: okTerm, ok_derated: okDer, ok_prot: okProt }];
   }
 
+  function checkSystem(w, res) {
+    var phases = WIRING[w.wiring][0], v = w.voltage;
+    if ((phases === 3 && (v < 190 || (v >= 265 && v <= 290))) ||
+        (w.wiring === "1ph3w" && !(v >= 190 && v <= 250)))
+      res.warn("w_volt_system", { volts: v, wiring: w.wiring });
+  }
   function sizeConductors(iDesign, iLoad, ocpd, w, skipProt, res) {
+    res = res || new Result("conductors");
+    checkSystem(w, res);
     if (w.method === "busway") return sizeBusway(iDesign, iLoad, ocpd, w, res);
     var ed = w.edition;
-    res = res || new Result("conductors");
     var un = ungroundedAndNeutral(w), phases = un[0], nUng = un[1], hasN = un[2];
     var insT = T.INSULATION_TEMP[w.insulation];
     if (w.term_temp > insT) throw new CalcError("err_term_temp", {});
