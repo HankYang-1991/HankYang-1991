@@ -5,7 +5,7 @@
 - **Every change to the app must also update the software spec (軟體開發規格書)**:
   https://claude.ai/artifact/W2aiZNFAEX1rYw5GefGTYa (Claude Docs, doc id `eb118b1f-adc4-4ff2-a6a8-89c9a999bd67`).
   Read it first (changes since your last read), keep the owner's own edits, then update the affected
-  sections and add a row to 「11. 版本紀錄與待辦事項」 in the same turn as the code change.
+  sections and add a row to 「版本紀錄與待辦事項」 in the same turn as the code change.
 - Live preview link (Claude artifact): https://claude.ai/artifact/XnEtCKzH1WQnk7p3BjdXi1 —
   rebuild with `python photo-editor/build_single.py <out.html> --artifact` and republish it as index.html after each
   change. The page is public; keep its two other files (`models/u2netp.onnx.b64.txt`, `vendor/ort-wasm-simd.wasm`) and its
