@@ -326,6 +326,18 @@ document.addEventListener('darkroom:change', () => { if (D.currentTab === 'style
 // keep the preview following the layer if the user switches layers or undoes
 $('#layerList').addEventListener('click', () => { thumbsKey = ''; if (current) queuePreview(); });
 
+/* one-call version for commands: values are 0..100, omitted ones use the look's own defaults */
+D.applyFlash = (id, { center: at, date, date_text, ...sliders } = {}) => {
+  D.commitAdjustIfAny();
+  const keep = center;
+  choose(id);
+  for (const [k, v] of Object.entries(sliders)) if (k in values) values[k] = v / 100;
+  if (date != null) $('#flashDate').checked = date;
+  const text = $('#flashDateText').value;
+  if (date_text) $('#flashDateText').value = date_text;
+  if (at) center = at;
+  try { apply(); } finally { center = keep; $('#flashDateText').value = text; }
+};
 // expose for the video editor and tests
 D.flashLooks = { PRESETS, processLook, drawDate };
 })();

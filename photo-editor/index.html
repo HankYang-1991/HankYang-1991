@@ -29,6 +29,7 @@
       <button class="ibtn" id="btnUndo" title="復原 (Ctrl+Z)" aria-label="復原"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
       <button class="ibtn" id="btnRedo" title="重做 (Ctrl+Shift+Z)" aria-label="重做"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
       <button class="ibtn hide-sm" id="btnFit" title="符合視窗 (Ctrl+0)" aria-label="符合視窗"><svg viewBox="0 0 24 24"><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/></svg></button>
+      <button class="ibtn hide-sm" id="btnConnect" data-connect="main" title="連接 AI 與 API" aria-label="連接 AI 與 API"><svg viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg><span class="dot" id="cnDot"></span></button>
       <button class="btn primary" id="btnExport" title="匯出 (Ctrl+S)">匯出</button>
     </div>
     <input type="file" id="fileOpen" accept="image/*" hidden>
@@ -133,30 +134,40 @@
       </div>
 
       <div class="tab-body" data-body="ai" hidden>
-        <section class="card">
-          <h3>AI 去背</h3>
-          <p class="note">在你的裝置上辨識主體，照片不會上傳。第一次使用會下載約 15 MB 的 AI 模型，之後就不用再下載。</p>
+        <section class="card" id="aiStart">
+          <h3>去除背景</h3>
           <p class="note">處理圖層：<b id="aiLayerName"></b></p>
-          <label class="row"><span>新背景</span><select id="aiBg">
-            <option value="transparent">透明</option>
-            <option value="color">前景色</option>
-            <option value="blur">模糊原背景（人像模式）</option>
-            <option value="mono">黑白背景（色彩焦點）</option>
-          </select></label>
-          <label class="row"><span>邊緣貼合</span><input type="range" id="aiRefine" min="0" max="100" value="60"><output id="outAiRefine">60</output></label>
-          <label class="row"><span>邊緣硬度</span><input type="range" id="aiHard" min="0" max="100" value="35"><output id="outAiHard">35</output></label>
-          <label class="row"><span>羽化 px</span><input type="range" id="aiFeather" min="0" max="20" value="1"><output id="outAiFeather">1</output></label>
           <button class="btn primary" id="aiRun">AI 去背</button>
+          <p class="note small">人像、商品、動物都適用。在你的裝置上執行，照片不會上傳。第一次會下載約 15 MB。</p>
+          <button class="btn" id="keyRun">純色背景</button>
+          <p class="note small">白底商品照、證件照、截圖用這個最快，不必下載。</p>
           <div class="progress" id="aiProgress" hidden><div class="bar"><i id="aiBar"></i></div><span id="aiStatus"></span></div>
-          <div class="mask-view" id="aiMaskWrap" hidden><canvas id="aiMask" width="160" height="160"></canvas><span class="note small">辨識遮罩（白色＝保留）。調整上方滑桿後按「重新套用」，不必重新辨識。</span></div>
         </section>
-        <section class="card">
-          <h3>純色背景去除</h3>
-          <p class="note">適合商品照、證件照、白底截圖等單一顏色背景。不需下載模型。</p>
-          <label class="row"><span>容許度</span><input type="range" id="keyTol" min="1" max="100" value="22"><output id="outKeyTol">22</output></label>
-          <label class="row"><input type="checkbox" id="keyAll"><span>移除所有相同顏色（含被包圍的區域）</span></label>
-          <button class="btn" id="keyRun">去除背景色</button>
-        </section>
+        <div id="aiEdit" class="ai-edit" hidden>
+          <section class="card">
+            <h3>新背景</h3>
+            <div class="chips" id="aiBgs" role="group" aria-label="新背景"></div>
+            <label class="row" id="aiColorRow"><span>背景顏色</span><input type="color" id="aiColor" value="#ffffff"></label>
+            <label class="row"><span>陰影</span><input type="range" id="aiShadow" min="0" max="100" value="0"><output>0</output></label>
+            <input type="file" id="aiBgFile" accept="image/*" hidden>
+          </section>
+          <section class="card">
+            <h3>修整主體</h3>
+            <p class="note">漏掉或多出來的地方，用筆刷在照片上塗，邊緣會自動貼合。</p>
+            <div class="chips three" id="aiBrush" role="group" aria-label="修整筆刷">
+              <button data-brush="keep">保留</button><button data-brush="remove">移除</button><button data-brush="">看照片</button>
+            </div>
+            <label class="row" id="aiBrushSizeRow"><span>筆刷大小</span><input type="range" id="aiBrushSize" min="6" max="400" value="60"><output>60</output></label>
+            <label class="row" data-kind="key"><span>容許度</span><input type="range" id="keyTol" min="1" max="100" value="22"><output>22</output></label>
+            <label class="row" data-kind="key"><input type="checkbox" id="keyAll"><span>連被包圍的同色區域也移除</span></label>
+            <label class="row" data-kind="ai"><span>邊緣貼合</span><input type="range" id="aiRefine" min="0" max="100" value="60"><output>60</output></label>
+            <label class="row" data-kind="ai"><span>邊緣硬度</span><input type="range" id="aiHard" min="0" max="100" value="35"><output>35</output></label>
+            <label class="row"><span>去除色邊</span><input type="range" id="aiFringe" min="0" max="100" value="70"><output>70</output></label>
+            <label class="row"><span>羽化 px</span><input type="range" id="aiFeather" min="0" max="20" value="1"><output>1</output></label>
+            <label class="row"><input type="checkbox" id="aiClean" checked><span>清除零星雜點</span></label>
+            <div class="mask-view"><canvas id="aiMask" width="160" height="160"></canvas><span class="note small">目前的遮罩，白色是保留的部分。</span></div>
+          </section>
+        </div>
       </div>
 
       <div class="tab-body" data-body="image" hidden>
@@ -183,6 +194,13 @@
             <button class="btn" data-img="flatten">影像平面化</button>
             <button class="btn" data-img="clearLayer">清除圖層內容</button>
             <button class="btn" data-img="fillLayer">以前景色填滿</button>
+          </div>
+        </div>
+        <div class="group">
+          <h3>連接</h3>
+          <div class="grid2">
+            <button class="btn" data-connect="main">連接 AI 與 API…</button>
+            <button class="btn needs-drive" data-connect="drive" hidden>從 Google Drive 開啟…</button>
           </div>
         </div>
         <div class="group">
@@ -285,7 +303,56 @@
         <p class="note small">若儲存按鈕無法使用，可長按（或右鍵）左側預覽圖另存。</p>
       </div>
     </div>
-    <div class="btn-row"><button class="btn" data-close>關閉</button><button class="btn primary" id="expSave">儲存</button></div>
+    <div class="btn-row"><button class="btn" data-close>關閉</button><button class="btn needs-drive" id="expDrive" hidden>存到 Google Drive</button><button class="btn primary" id="expSave">儲存</button></div>
+  </div>
+
+  <div class="modal" id="dlgConnect" hidden role="dialog" aria-labelledby="dlgConnectTitle">
+    <div id="cn-main" class="cn-view">
+      <h2 id="dlgConnectTitle">連接 AI 與 API</h2>
+      <section class="card needs-drive" hidden>
+        <h3>Google Drive</h3>
+        <p class="note">使用你在 Claude 連接的 Google Drive。匯出時也能直接存過去。</p>
+        <button class="btn" data-connect="drive">從 Google Drive 開啟…</button>
+      </section>
+      <section class="card">
+        <h3>讓 AI 助理或腳本操作暗房</h3>
+        <p class="note" id="cnBridge"></p>
+        <div id="cnHow" class="cn-view">
+          <p class="note">在電腦上下載暗房的程式碼，於 <code>photo-editor</code> 資料夾執行：</p>
+          <div class="cn-cmd"><code id="cnCmd">python bridge/darkroom_bridge.py</code><button class="btn sm" id="cnCopy">複製</button></div>
+          <p class="note small">會開啟一個已連線的暗房，並提供 MCP 與 REST API。Claude Desktop 的設定可用 <code>--print-config</code> 產生。只有這台電腦能連線。</p>
+        </div>
+      </section>
+      <section class="card">
+        <h3>把影像送到外部服務</h3>
+        <p class="note">執行時，目前的影像會傳給該服務，結果加成新圖層。</p>
+        <p class="note warn" id="cnClaudeNote" hidden>Claude 裡的網頁不能連到外部服務。這一區請在用上面的指令開啟的暗房使用。</p>
+        <ul class="cn-list" id="cnList"></ul>
+        <p class="note small" id="cnEmpty">還沒有加入服務。</p>
+        <div class="chips three" id="cnAdd"><button data-preset="api">＋ API</button><button data-preset="mcp">＋ MCP 伺服器</button><button data-preset="removebg">＋ remove.bg</button></div>
+      </section>
+    </div>
+    <div id="cn-form" class="cn-view" hidden>
+      <h2>服務設定</h2>
+      <div class="cn-view" id="cnForm"></div>
+      <div class="btn-row"><button class="btn danger" id="cnDelete">刪除</button><button class="btn" data-back>返回</button><button class="btn primary" id="cnSave">儲存</button></div>
+    </div>
+    <div id="cn-tools" class="cn-view" hidden>
+      <h2 id="cnToolsTitle"></h2>
+      <label class="row"><span>工具</span><select id="cnTool"></select></label>
+      <p class="note" id="cnToolDesc"></p>
+      <div class="cn-view" id="cnArgs"></div>
+      <div class="btn-row"><button class="btn" data-back>返回</button><button class="btn primary" id="cnCall">執行</button></div>
+      <div class="cn-view" id="cnOut"></div>
+    </div>
+    <div id="cn-drive" class="cn-view" hidden>
+      <h2>從 Google Drive 開啟</h2>
+      <div class="cn-cmd"><input type="text" id="cnSearch" placeholder="搜尋檔名" aria-label="搜尋檔名"><button class="btn sm" id="cnFind">搜尋</button></div>
+      <div class="cn-files" id="cnFiles"></div>
+      <div class="btn-row"><button class="btn" data-back>返回</button><button class="btn" id="cnMore" hidden>更多</button></div>
+    </div>
+    <p class="note" id="cnStatus" role="status" hidden></p>
+    <div class="btn-row" id="cnClose"><button class="btn" data-close>關閉</button></div>
   </div>
 
   <div class="modal" id="dlgRender" hidden role="dialog" aria-labelledby="dlgRenderTitle">
@@ -298,9 +365,12 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
 <!--/APP-->
+<script src="commands.js"></script>
 <script src="app.js"></script>
 <script src="flash.js"></script>
 <script src="ai.js"></script>
 <script src="video.js"></script>
+<script src="api.js"></script>
+<script src="connect.js"></script>
 </body>
 </html>

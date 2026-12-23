@@ -86,7 +86,7 @@ function restore(snap) {
 }
 function undo() {
   // with a preview open, "undo" means: take back the preview, not the last saved step
-  if (session) { session.cancel(); toast('已取消預覽'); return; }
+  if (session) { if (session.undo && session.undo()) return; session.cancel(); toast('已取消預覽'); return; }
   if (H.idx <= 0) return;
   const label = H.stack[H.idx].label;
   H.idx--; restore(H.stack[H.idx]); toast('復原：' + label);
@@ -95,8 +95,9 @@ function redo() {
   if (H.idx >= H.stack.length - 1) return;
   H.idx++; restore(H.stack[H.idx]); toast('重做：' + H.stack[H.idx].label);
 }
+function syncUndo() { $('#btnUndo').disabled = H.idx <= 0 && !session; }
 function afterChange() {
-  $('#btnUndo').disabled = H.idx <= 0;
+  syncUndo();
   $('#btnRedo').disabled = H.idx >= H.stack.length - 1;
   refreshLayers(); refreshInfo(); render();
   filterThumbsDirty = true;
@@ -305,9 +306,9 @@ function draw() {
 
   vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (S.crop) drawCropOverlay(x0, y0, dw, dh);
-  if (S.cursor && (S.tool === 'brush' || S.tool === 'eraser') && !isTouch) {
+  if (S.cursor && (guestTool || S.tool === 'brush' || S.tool === 'eraser') && !isTouch) {
     const cx = S.panX + S.cursor.x * S.zoom, cy = S.panY + S.cursor.y * S.zoom;
-    const rr = Math.max(1, S.size / 2 * S.zoom);
+    const rr = Math.max(1, (guestTool ? guestTool.size() : S.size) / 2 * S.zoom);
     vctx.lineWidth = 1;
     vctx.strokeStyle = 'rgba(0,0,0,.7)'; vctx.beginPath(); vctx.arc(cx, cy, rr + 1, 0, Math.PI * 2); vctx.stroke();
     vctx.strokeStyle = 'rgba(255,255,255,.9)'; vctx.beginPath(); vctx.arc(cx, cy, rr, 0, Math.PI * 2); vctx.stroke();
@@ -551,7 +552,11 @@ function startCrop(e) {
 function applyCrop() {
   const c = S.crop;
   if (!c || c.w < 1 || c.h < 1) { toast('先在畫面上拖曳出裁切範圍'); return; }
-  const x = Math.round(c.x), y = Math.round(c.y), w = Math.max(1, Math.round(c.w)), h = Math.max(1, Math.round(c.h));
+  cropTo(c.x, c.y, c.w, c.h);
+}
+function cropTo(cx, cy, cw, ch) {
+  const x = clamp(Math.round(cx), 0, S.w - 1), y = clamp(Math.round(cy), 0, S.h - 1);
+  const w = clamp(Math.round(cw), 1, S.w - x), h = clamp(Math.round(ch), 1, S.h - y);
   commitAdjustIfAny();
   S.layers.forEach(l => {
     const n = makeCanvas(w, h); n.getContext('2d').drawImage(l.canvas, -x, -y);
@@ -570,24 +575,28 @@ function startText(e) {
   return null;
 }
 function applyText() {
-  const txt = $('#txtValue').value;
-  if (!txt.trim()) { closeModal(); return; }
-  commitAdjustIfAny();
-  const size = clamp(+$('#txtSize').value || 72, 6, 1000);
-  const weight = $('#txtWeight').value, align = $('#txtAlign').value;
-  const l = newLayer('文字：' + txt.split('\n')[0].slice(0, 12));
-  const c = l.ctx;
-  c.font = `${weight} ${size}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
-  c.fillStyle = S.color; c.textBaseline = 'top'; c.textAlign = align;
-  if ($('#txtShadow').checked) { c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = size * 0.18; c.shadowOffsetY = size * 0.06; }
+  const text = $('#txtValue').value;
   const p = textPoint || { x: S.w / 2, y: S.h / 2 };
-  txt.split('\n').forEach((line, i) => c.fillText(line, p.x, p.y + i * size * 1.25));
+  closeModal();
+  addText({ text, x: p.x, y: p.y, size: +$('#txtSize').value || 72, color: S.color, weight: $('#txtWeight').value, align: $('#txtAlign').value, shadow: $('#txtShadow').checked });
+}
+function addText({ text, x = S.w / 2, y = S.h / 2, size = 72, color = S.color, weight = '700', align = 'left', shadow = false }) {
+  if (!text.trim()) return null;
+  commitAdjustIfAny();
+  size = clamp(size, 6, 1000);
+  const l = newLayer('文字：' + text.split('\n')[0].slice(0, 12)), c = l.ctx;
+  c.font = `${weight} ${size}px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
+  c.fillStyle = color; c.textBaseline = 'top'; c.textAlign = align;
+  if (shadow) { c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = size * 0.18; c.shadowOffsetY = size * 0.06; }
+  text.split('\n').forEach((line, i) => c.fillText(line, x, y + i * size * 1.25));
   S.layers.splice(S.active + 1, 0, l); S.active++;
-  closeModal(); commit('文字');
+  commit('文字');
+  return l;
 }
 
 /* ----- pointer routing (with two-finger pinch on any tool) ----- */
 let pickHandler = null; // one-shot "tap the image" callback used by other modules
+let guestTool = null;   // { start(e) → action, size() } takes over drawing while set
 const ptrs = new Map();
 let action = null, pinch = null, spaceDown = false, blockUntilUp = false;
 
@@ -606,8 +615,9 @@ view.addEventListener('pointerdown', e => {
   if (ptrs.size > 2 || blockUntilUp) return;
   if (pickHandler && e.button === 0) { const h = pickHandler; pickHandler = null; setCursor(); h(toDoc(e)); blockUntilUp = true; return; }
   if (e.button === 2) return;
-  const tool = (spaceDown || e.button === 1) ? 'hand' : S.tool;
+  const tool = (spaceDown || e.button === 1) ? 'hand' : guestTool ? 'guest' : S.tool;
   e.preventDefault();
+  if (guestTool && tool !== 'hand') { action = guestTool.start(e) || null; return; }
   action = ({
     brush: () => startPaint(e, false), eraser: () => startPaint(e, true), shape: () => startShape(e),
     move: () => startMove(e), hand: () => startHand(e), eyedropper: () => startEyedropper(e),
@@ -648,10 +658,18 @@ view.addEventListener('wheel', e => {
 
 function setCursor() {
   view.style.cursor = ({ hand: 'grab', move: 'move', crop: 'crosshair', eyedropper: 'crosshair', text: 'text', fill: 'crosshair', shape: 'crosshair', brush: 'none', eraser: 'none' })[S.tool] || 'default';
+  if (guestTool) view.style.cursor = 'none';
   if (isTouch) view.style.cursor = 'default';
 }
 
+function setGuestTool(t) {
+  guestTool = t;
+  $('#toolName').textContent = t ? t.label : TOOL_NAMES[S.tool];
+  $$('#optbar [data-for]').forEach(el => { el.hidden = !!t || !el.dataset.for.split(' ').includes(S.tool); });
+  setCursor(); render();
+}
 function setTool(t) {
+  if (guestTool) { const g = guestTool; guestTool = null; if (g.released) g.released(); }
   if (S.tool === 'crop' && t !== 'crop') S.crop = null;
   S.tool = t;
   $$('#toolbar button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
@@ -750,6 +768,7 @@ function dropPreview() {
 }
 function showBar() {
   const s = session;
+  syncUndo();
   $('#pbar').hidden = !s;
   if (!s) return;
   $('#pbLabel').textContent = s.label;
@@ -1019,9 +1038,13 @@ const imageOps = {
   fillLayer() { commitAdjustIfAny(); const l = activeLayer(); l.ctx.save(); l.ctx.globalAlpha = S.opacity / 100; l.ctx.fillStyle = S.color; l.ctx.fillRect(0, 0, l.canvas.width, l.canvas.height); l.ctx.restore(); touch(l); commit('填滿'); },
 };
 function applyResize() {
-  const w = clamp(Math.round(+$('#rsW').value), 1, 8192), h = clamp(Math.round(+$('#rsH').value), 1, 8192);
-  const ow = S.w, oh = S.h;
+  const w = +$('#rsW').value, h = +$('#rsH').value;
   closeModal();
+  resizeTo(w, h);
+}
+function resizeTo(w, h) {
+  w = clamp(Math.round(w), 1, 8192); h = clamp(Math.round(h), 1, 8192);
+  const ow = S.w, oh = S.h;
   if (w === ow && h === oh) return;
   transformAll(w, h, (c, src) => c.drawImage(src, 0, 0, ow, oh, 0, 0, w, h));
   fitView(); commit('影像尺寸');
@@ -1093,21 +1116,19 @@ if (window.claude && typeof window.claude.use === 'function') {
   window.claude.use('downloads').then(d => { downloadsApi = d; }).catch(() => {});
 }
 let exportUrl = null;
-function exportCanvas() {
+const MIME = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+function renderExport({ format = 'png', quality = 92, scale = 1 } = {}) {
   commitAdjustIfAny();
-  const scale = +$('#expScale').value, fmt = $('#expFmt').value;
   const w = Math.max(1, Math.round(S.w * scale)), h = Math.max(1, Math.round(S.h * scale));
   const flat = makeCanvas(S.w, S.h); composite(flat, flat.getContext('2d'), false);
   const out = makeCanvas(w, h), c = out.getContext('2d');
-  if (fmt === 'jpg') { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); }
+  if (format === 'jpg') { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h); }
   c.imageSmoothingQuality = 'high';
   c.drawImage(flat, 0, 0, w, h);
-  return out;
+  return new Promise(res => out.toBlob(res, MIME[format], quality / 100));
 }
 function exportBlob() {
-  const fmt = $('#expFmt').value, q = +$('#expQuality').value / 100;
-  const mime = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[fmt];
-  return new Promise(res => exportCanvas().toBlob(b => res(b), mime, q));
+  return renderExport({ format: $('#expFmt').value, quality: +$('#expQuality').value, scale: +$('#expScale').value });
 }
 let previewTimer = 0;
 async function refreshExportPreview() {
@@ -1344,7 +1365,25 @@ function loadCanvasAsDocument(canvas, name) {
   H.stack = []; H.idx = -1;
   fitView(); commit('開啟');
 }
+document.addEventListener('darkroom:layers', () => { refreshLayers(); refreshInfo(); });
+
+/* Operations other code can call without touching the UI. Each one is a single undo step. */
+const ops = {
+  adjust(values) {
+    commitAdjustIfAny();
+    const l = activeLayer(), img = l.ctx.getImageData(0, 0, l.canvas.width, l.canvas.height);
+    processAdjust(img, { ...zeroAdj(), ...values });
+    l.ctx.putImageData(img, 0, 0); touch(l); commit('調整');
+  },
+  filter(key, strength = 100) { previewFilter(key); session.onAmount(strength); session.apply(); },
+  filterNames: () => FILTERS.filter(f => f[2]).map(f => [f[0], f[1]]),
+  cropTo, resizeTo, addText, renderExport, newDocument, openFile,
+  image: name => imageOps[name](), layer: name => layerOps[name](),
+  undo, redo, canUndo: () => H.idx > 0, canRedo: () => H.idx < H.stack.length - 1,
+};
+
 window.Darkroom = {
+  ops, setGuestTool, toDoc, processAdjust, get session() { return session; },
   S, $, $$, clamp, isTouch, makeCanvas, copyCanvas, newLayer, touch, activeLayer, commit, render, fitView,
   toast, openModal, closeModal, commitAdjustIfAny, gaussBlur, hexToRgb, saveBlob, loadCanvasAsDocument, setTab,
   beginPreview, endPreview, claimPreview,
